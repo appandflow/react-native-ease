@@ -1398,10 +1398,6 @@ static std::string lowestTransformPropertyName(int mask) {
   if (self.window == nil || _isFirstMount || _loopAnimations.count == 0) {
     return;
   }
-  if (_props) {
-    [self removeStaleLoopAnimationsForProps:*std::static_pointer_cast<
-                                                const EaseViewProps>(_props)];
-  }
   [self reapplyLoopAnimations];
 }
 
