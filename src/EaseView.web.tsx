@@ -443,6 +443,8 @@ export function EaseView({
     singleTransition?.type === 'timing' ? singleTransition.loop : undefined;
   const loopDuration = resolveDuration(singleTransition);
   const loopEasing = resolveEasing(singleTransition);
+  const loopDelay =
+    singleTransition?.type === 'timing' ? singleTransition.delay ?? 0 : 0;
 
   const originX = ((transformOrigin?.x ?? 0.5) * 100).toFixed(1);
   const originY = ((transformOrigin?.y ?? 0.5) * 100).toFixed(1);
@@ -562,7 +564,9 @@ export function EaseView({
 
     const direction = loopMode === 'reverse' ? 'alternate' : 'normal';
     el.style.transition = 'none';
-    el.style.animation = `${name} ${loopDuration}ms ${loopEasing} infinite ${direction}`;
+    // Like native, the delay holds the first frame once, before the first
+    // cycle; later cycles run back to back.
+    el.style.animation = `${name} ${loopDuration}ms ${loopEasing} ${loopDelay}ms infinite ${direction} backwards`;
     if (pausedRef.current) setAnimationsPaused(el, true);
 
     return () => {
@@ -570,7 +574,7 @@ export function EaseView({
       el.style.animation = '';
       animationNameRef.current = null;
     };
-  }, [loopMode, loopFrames, loopDuration, loopEasing, getElement]);
+  }, [loopMode, loopFrames, loopDuration, loopEasing, loopDelay, getElement]);
 
   // A layout effect, so transitions started by this render are paused before
   // the browser paints a frame of them.

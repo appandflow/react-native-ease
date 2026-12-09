@@ -2,8 +2,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { EaseView } from 'react-native-ease';
 
-// Issue #ISSUE — Web ignores `delay` on loop animations.
-// https://github.com/appandflow/react-native-ease/issues/ISSUE
+// Issue #76 — Web ignores `delay` on loop animations.
+// https://github.com/appandflow/react-native-ease/issues/76
 //
 // Steps to reproduce:
 // 1. Open this screen on web.
@@ -16,7 +16,7 @@ const DELAYS = [0, 300, 600];
 export default function WebLoopDelayScreen() {
   return (
     <View style={styles.root}>
-      <Stack.Screen options={{ title: 'Issue #ISSUE — Web loop delay' }} />
+      <Stack.Screen options={{ title: 'Issue #76 — Web loop delay' }} />
       <Text style={styles.body}>
         Each dot loops with a delay of 0, 300 and 600 ms. They must pulse in
         turn, not together.
