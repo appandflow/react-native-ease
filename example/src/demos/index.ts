@@ -170,6 +170,11 @@ export const demos: Record<string, DemoEntry> = {
     title: 'Audit — Cancelled loop resurrects',
     section: 'Issues',
   },
+  'issue-76': {
+    route: '/issues/76',
+    title: 'Issue #76 — Web loop delay',
+    section: 'Issues',
+  },
 };
 
 interface SectionData {
