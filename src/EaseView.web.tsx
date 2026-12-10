@@ -444,7 +444,9 @@ export function EaseView({
   const loopDuration = resolveDuration(singleTransition);
   const loopEasing = resolveEasing(singleTransition);
   const loopDelay =
-    singleTransition?.type === 'timing' ? singleTransition.delay ?? 0 : 0;
+    singleTransition?.type === 'timing'
+      ? Math.max(0, singleTransition.delay ?? 0)
+      : 0;
 
   const originX = ((transformOrigin?.x ?? 0.5) * 100).toFixed(1);
   const originY = ((transformOrigin?.y ?? 0.5) * 100).toFixed(1);
