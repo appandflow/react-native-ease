@@ -7,9 +7,12 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Outline
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.WindowManager
+import android.view.animation.AnimationUtils
 import android.view.animation.PathInterpolator
 import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
@@ -22,6 +25,9 @@ import com.facebook.react.uimanager.PixelUtil
 import com.facebook.react.uimanager.style.BorderRadiusProp
 import com.facebook.react.uimanager.style.LogicalEdge
 import com.facebook.react.views.view.ReactViewGroup
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 // Matches React Native's camera distance normalization.
@@ -865,7 +871,7 @@ class EaseView(context: Context) : ReactViewGroup(context) {
         }
 
         runningAnimators["backgroundColor"] = animator
-        startAnimator(animator)
+        startAnimatorOnTime(animator)
     }
 
     private fun animateBorderColorTransition(fromColor: Int, toColor: Int, config: TransitionConfig, loop: Boolean = false) {
@@ -909,7 +915,7 @@ class EaseView(context: Context) : ReactViewGroup(context) {
         }
 
         runningAnimators["borderColor"] = animator
-        startAnimator(animator)
+        startAnimatorOnTime(animator)
     }
 
     private fun animateProperty(
@@ -996,7 +1002,7 @@ class EaseView(context: Context) : ReactViewGroup(context) {
         }
 
         runningAnimators[propertyName] = animator
-        startAnimator(animator)
+        startAnimatorOnTime(animator)
     }
 
     private fun animateSpring(viewProperty: DynamicAnimation.ViewProperty, toValue: Float, config: TransitionConfig) {
@@ -1042,11 +1048,15 @@ class EaseView(context: Context) : ReactViewGroup(context) {
         } else if (isPaused) {
             pausedSprings[viewProperty] = state
         } else {
-            startSpring(viewProperty, state)
+            startSpring(viewProperty, state, onTime = true)
         }
     }
 
-    private fun startSpring(viewProperty: DynamicAnimation.ViewProperty, state: SpringState) {
+    private fun startSpring(
+        viewProperty: DynamicAnimation.ViewProperty,
+        state: SpringState,
+        onTime: Boolean = false
+    ) {
         val config = state.config
         val toValue = state.toValue
         val batchId = state.batchId
@@ -1058,6 +1068,22 @@ class EaseView(context: Context) : ReactViewGroup(context) {
 
         val dampingRatio = (config.damping / (2.0f * sqrt(config.stiffness * config.mass)))
             .coerceAtLeast(0.01f)
+
+        // Same idea as startAnimatorOnTime. A spring cannot seek, and its first frame only
+        // records the time and draws the start value. So it starts two frames along, and this
+        // frame draws where it is after one frame. A spring with stiffness 900 and damping 48 is
+        // then at 4.6% in this frame and 15.5% in the next, instead of 0% and 0%. A resumed
+        // spring (it has a saved value) keeps its own timing.
+        var thisFrameValue: Float? = null
+        if (onTime && state.value == null && animationsAtNormalSpeed()) {
+            val frame = frameMs() / 1000.0
+            val from = viewProperty.getValue(this)
+            val one = springAt(from, state.velocity, toValue, config.stiffness, dampingRatio, frame)
+            val two = springAt(from, state.velocity, toValue, config.stiffness, dampingRatio, 2 * frame)
+            state.value = two.first
+            state.velocity = two.second
+            thisFrameValue = one.first
+        }
 
         val spring = SpringAnimation(this, viewProperty).apply {
             spring = SpringForce(toValue).apply {
@@ -1097,11 +1123,104 @@ class EaseView(context: Context) : ReactViewGroup(context) {
         onEaseAnimationStart()
         runningSpringAnimations[viewProperty] = spring
         spring.start()
+        thisFrameValue?.let {
+            viewProperty.setValue(this, it)
+            if (needsBackfaceUpdate) setBackfaceVisibilityDependantOpacity()
+        }
     }
 
     private fun startAnimator(animator: Animator) {
         animator.start()
         if (isPaused) animator.pause()
+    }
+
+    // Without this, a prop that changes in frame N is first drawn changed in frame N+2. The prop is
+    // set during a Choreographer frame (Fabric mounts in a frame callback). start() asks for the
+    // animator's first frame, and Choreographer runs it in the next frame, N+1. That first frame
+    // draws play time 0, the start value. So the first change is drawn in N+2. At 90 Hz that is
+    // 22 ms after a plain style change would show.
+    //
+    // With this, the animation runs as if it started one frame before frame N, like Core Animation
+    // on iOS, whose clock starts when the change is committed. Frame N draws one frame of
+    // progress, N+1 two frames, and so on. A 100 ms ease-out timing is at about 44% in frame N.
+    private fun startAnimatorOnTime(animator: ValueAnimator) {
+        startAnimator(animator)
+        val frame = frameMs()
+        // These keep the library's own timing: paused, delayed and looping animations, very short
+        // ones (3 frames is 33 ms at 90 Hz), and animations the developer settings slow down or
+        // turn off.
+        if (isPaused || animator.startDelay > 0 || animator.repeatCount != 0 ||
+            animator.duration <= 3 * frame || !animationsAtNormalSpeed()
+        ) {
+            return
+        }
+        // Inside a Choreographer frame this is that frame's time, not the wall clock.
+        val mountFrameTime = AnimationUtils.currentAnimationTimeMillis()
+        // Before the first frame this only stores the seek, and draws the value at one frame.
+        animator.currentPlayTime = frame
+        var placed = false
+        animator.addUpdateListener { a ->
+            if (placed) return@addUpdateListener
+            placed = true
+            // The first frame comes in N+1 when no other animator runs, and in N when one does
+            // and its frame callback runs after the mount. Either way, put the clock where it
+            // would be: one frame plus the time since frame N. A first frame more than 3 frames
+            // late (a long jank or a pause) keeps the stored seek.
+            val sinceMount = AnimationUtils.currentAnimationTimeMillis() - mountFrameTime
+            if (sinceMount in 0..3 * frame) a.currentPlayTime = sinceMount + frame
+        }
+    }
+
+    // One display frame in whole ms: 11 at 90 Hz, 16 at 60 Hz, 8 at 120 Hz. A view that is not
+    // attached yet (it mounts in this frame) has no display, so ask the window manager.
+    private fun frameMs(): Long {
+        @Suppress("DEPRECATION")
+        val hz = (display ?: (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+            ?.defaultDisplay)?.refreshRate ?: 60f
+        return (1000f / hz.coerceIn(30f, 240f)).toLong()
+    }
+
+    private fun animationsAtNormalSpeed(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.getDurationScale() == 1f
+
+    // Where the androidx spring is after `seconds`: (value, velocity). The same maths as
+    // SpringForce.updateValues, which is not public. androidx has no mass: the natural frequency
+    // is the square root of the stiffness.
+    private fun springAt(
+        value: Float,
+        velocity: Float,
+        target: Float,
+        stiffness: Float,
+        dampingRatio: Float,
+        seconds: Double
+    ): Pair<Float, Float> {
+        val x0 = (value - target).toDouble()
+        val v0 = velocity.toDouble()
+        val w = sqrt(stiffness.toDouble())
+        val z = dampingRatio.toDouble()
+        val t = seconds
+        val x: Double
+        val v: Double
+        if (z > 1) {
+            val root = w * sqrt(z * z - 1)
+            val gMinus = -z * w - root
+            val gPlus = -z * w + root
+            val b = (gMinus * x0 - v0) / (gMinus - gPlus)
+            val a = x0 - b
+            x = a * exp(gMinus * t) + b * exp(gPlus * t)
+            v = a * gMinus * exp(gMinus * t) + b * gPlus * exp(gPlus * t)
+        } else if (z == 1.0) {
+            val b = v0 + w * x0
+            x = (x0 + b * t) * exp(-w * t)
+            v = x * -w + b * exp(-w * t)
+        } else {
+            val wd = w * sqrt(1 - z * z)
+            val s = (z * w * x0 + v0) / wd
+            val e = exp(-z * w * t)
+            x = e * (x0 * cos(wd * t) + s * sin(wd * t))
+            v = x * -w * z + e * (-wd * x0 * sin(wd * t) + wd * s * cos(wd * t))
+        }
+        return (x + target).toFloat() to v.toFloat()
     }
 
     fun applyPaused(paused: Boolean) {
