@@ -1076,7 +1076,7 @@ class EaseView(context: Context) : ReactViewGroup(context) {
         // spring (it has a saved value) keeps its own timing.
         var thisFrameValue: Float? = null
         if (onTime && state.value == null && animationsAtNormalSpeed()) {
-            val frame = frameMs() / 1000.0
+            val frame = frameSeconds()
             val from = viewProperty.getValue(this)
             val one = springAt(from, state.velocity, toValue, config.stiffness, dampingRatio, frame)
             val two = springAt(from, state.velocity, toValue, config.stiffness, dampingRatio, 2 * frame)
@@ -1158,6 +1158,8 @@ class EaseView(context: Context) : ReactViewGroup(context) {
         val mountFrameTime = AnimationUtils.currentAnimationTimeMillis()
         // Before the first frame this only stores the seek, and draws the value at one frame.
         animator.currentPlayTime = frame
+        // The order matters. The seek above updates the animator at once, so add the listener
+        // after it. Added before, that update would use up the one-shot listener.
         var placed = false
         animator.addUpdateListener { a ->
             if (placed) return@addUpdateListener
@@ -1171,13 +1173,21 @@ class EaseView(context: Context) : ReactViewGroup(context) {
         }
     }
 
-    // One display frame in whole ms: 11 at 90 Hz, 16 at 60 Hz, 8 at 120 Hz. A view that is not
-    // attached yet (it mounts in this frame) has no display, so ask the window manager.
-    private fun frameMs(): Long {
-        @Suppress("DEPRECATION")
-        val hz = (display ?: (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-            ?.defaultDisplay)?.refreshRate ?: 60f
-        return (1000f / hz.coerceIn(30f, 240f)).toLong()
+    // One display frame in whole ms: 11 at 90 Hz, 16 at 60 Hz, 8 at 120 Hz. A timing seek needs
+    // whole ms.
+    private fun frameMs(): Long = (frameSeconds() * 1000.0).toLong()
+
+    // One display frame in seconds, not rounded (1/90 s at 90 Hz). A view that is not attached
+    // yet (it mounts in this frame) has no display, so ask the context.
+    private fun frameSeconds(): Double {
+        val display = display ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.display
+        } else {
+            @Suppress("DEPRECATION")
+            (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
+        }
+        val hz = display?.refreshRate ?: 60f
+        return 1.0 / hz.coerceIn(30f, 240f)
     }
 
     private fun animationsAtNormalSpeed(): Boolean =
