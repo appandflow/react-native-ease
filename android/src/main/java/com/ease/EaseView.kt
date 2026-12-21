@@ -1056,13 +1056,18 @@ class EaseView(context: Context) : ReactViewGroup(context) {
             viewProperty == DynamicAnimation.ROTATION_Y) &&
             (animatedProperties and MASK_OPACITY == 0)
 
-        val dampingRatio = (config.damping / (2.0f * sqrt(config.stiffness * config.mass)))
+        // SpringForce has no mass: it moves as if the mass is 1. A spring with mass m moves like
+        // one with mass 1 and stiffness k / m, so pass that, as iOS (CASpringAnimation.mass) and
+        // web (the simulated spring) do. With mass 2 and stiffness 200 the spring then runs with
+        // stiffness 100, about 1.4 times slower than before. Mass 1 is unchanged.
+        val mass = if (config.mass > 0f) config.mass else 1f
+        val dampingRatio = (config.damping / (2.0f * sqrt(config.stiffness * mass)))
             .coerceAtLeast(0.01f)
 
         val spring = SpringAnimation(this, viewProperty).apply {
             spring = SpringForce(toValue).apply {
                 this.dampingRatio = dampingRatio
-                this.stiffness = config.stiffness
+                this.stiffness = config.stiffness / mass
             }
             state.value?.let { setStartValue(it) }
             if (state.velocity != 0f) {
