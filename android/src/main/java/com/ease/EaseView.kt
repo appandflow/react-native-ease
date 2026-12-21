@@ -1181,7 +1181,12 @@ class EaseView(context: Context) : ReactViewGroup(context) {
     // yet (it mounts in this frame) has no display, so ask the context.
     private fun frameSeconds(): Double {
         val display = display ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            context.display
+            // Throws when the context has no display, for example a plain application context.
+            try {
+                context.display
+            } catch (e: UnsupportedOperationException) {
+                null
+            }
         } else {
             @Suppress("DEPRECATION")
             (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
