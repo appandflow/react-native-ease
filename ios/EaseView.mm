@@ -340,7 +340,14 @@ static std::string lowestTransformPropertyName(int mask) {
   BOOL hasCustomAnchor =
       !CGPointEqualToPoint(customAnchor, CGPointMake(0.5, 0.5));
   if (hasCustomAnchor) {
+    // Super only sets the position when the frame changed. Undo our shift here,
+    // or it is added again on updates that keep the frame, and the view drifts.
+    CGSize size = self.layer.bounds.size;
+    CGPoint pos = self.layer.position;
+    pos.x -= (customAnchor.x - 0.5) * size.width;
+    pos.y -= (customAnchor.y - 0.5) * size.height;
     self.layer.anchorPoint = CGPointMake(0.5, 0.5);
+    self.layer.position = pos;
   }
 
   [super updateLayoutMetrics:layoutMetrics oldLayoutMetrics:oldLayoutMetrics];
