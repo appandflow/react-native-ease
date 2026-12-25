@@ -7,6 +7,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Outline
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -1104,6 +1105,21 @@ class EaseView(context: Context) : ReactViewGroup(context) {
         if (isPaused) animator.pause()
     }
 
+    // Android 13 pauses endless animators while the app is in the background.
+    // Older versions keep running them, for example during audio with the screen off.
+    private fun shouldPauseWhenHidden(animator: Animator): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU &&
+            animator.totalDuration == Animator.DURATION_INFINITE
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (isPaused) return
+        for (animator in runningAnimators.values) {
+            if (!shouldPauseWhenHidden(animator)) continue
+            if (visibility == View.VISIBLE) animator.resume() else animator.pause()
+        }
+    }
+
     fun applyPaused(paused: Boolean) {
         if (paused == isPaused) return
         isPaused = paused
@@ -1124,7 +1140,11 @@ class EaseView(context: Context) : ReactViewGroup(context) {
             }
             onPaused?.invoke(currentValues())
         } else {
-            for (animator in runningAnimators.values) animator.resume()
+            for (animator in runningAnimators.values) {
+                // A hidden loop resumes in onWindowVisibilityChanged.
+                if (windowVisibility != View.VISIBLE && shouldPauseWhenHidden(animator)) continue
+                animator.resume()
+            }
             for ((runnable, remaining) in pausedDelayedRunnables) {
                 pendingDelayedRunnables[runnable] = now + remaining
                 postDelayed(runnable, remaining)
