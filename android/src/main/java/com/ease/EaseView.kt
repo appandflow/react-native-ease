@@ -7,6 +7,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Outline
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -1102,6 +1103,17 @@ class EaseView(context: Context) : ReactViewGroup(context) {
     private fun startAnimator(animator: Animator) {
         animator.start()
         if (isPaused) animator.pause()
+    }
+
+    // Android 13 pauses endless animators while the app is in the background.
+    // Older versions keep running them, for example during audio with the screen off.
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU || isPaused) return
+        for (animator in runningAnimators.values) {
+            if (animator.totalDuration != Animator.DURATION_INFINITE) continue
+            if (visibility == View.VISIBLE) animator.resume() else animator.pause()
+        }
     }
 
     fun applyPaused(paused: Boolean) {
