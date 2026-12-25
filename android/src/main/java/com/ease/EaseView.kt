@@ -1107,11 +1107,15 @@ class EaseView(context: Context) : ReactViewGroup(context) {
 
     // Android 13 pauses endless animators while the app is in the background.
     // Older versions keep running them, for example during audio with the screen off.
+    private fun shouldPauseWhenHidden(animator: Animator): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU &&
+            animator.totalDuration == Animator.DURATION_INFINITE
+
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU || isPaused) return
+        if (isPaused) return
         for (animator in runningAnimators.values) {
-            if (animator.totalDuration != Animator.DURATION_INFINITE) continue
+            if (!shouldPauseWhenHidden(animator)) continue
             if (visibility == View.VISIBLE) animator.resume() else animator.pause()
         }
     }
@@ -1136,7 +1140,11 @@ class EaseView(context: Context) : ReactViewGroup(context) {
             }
             onPaused?.invoke(currentValues())
         } else {
-            for (animator in runningAnimators.values) animator.resume()
+            for (animator in runningAnimators.values) {
+                // A hidden loop resumes in onWindowVisibilityChanged.
+                if (windowVisibility != View.VISIBLE && shouldPauseWhenHidden(animator)) continue
+                animator.resume()
+            }
             for ((runnable, remaining) in pausedDelayedRunnables) {
                 pendingDelayedRunnables[runnable] = now + remaining
                 postDelayed(runnable, remaining)
